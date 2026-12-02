@@ -136,6 +136,24 @@ async def test_poll_picks_up_a_cell_being_inserted(
     assert hass.states.get("sensor.aaa1_current").state == "300"
 
 
+async def test_bays_are_read_when_the_status_omits_the_telemetry(
+        hass: HomeAssistant, fake_station) -> None:
+    # Seen on a real Ostation 2 Pro: DP110 never comes with the status query, only on UPDATEDPS.
+    fake_station.withheld = ("110",)
+    await _setup(hass)
+    assert hass.states.get("sensor.aa1_voltage").state == STATE_UNAVAILABLE
+    assert hass.states.get("switch.ostation_2_pro_charging").state == STATE_ON
+    # The station answers the UPDATEDPS nudge with a push, caught by the heartbeat...
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=HEARTBEAT_INTERVAL + 1))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    # ...and the next poll publishes it, then keeps it while the station stays quiet.
+    for _ in range(2):
+        _advance_one_poll(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get("sensor.aa1_voltage").state == "1400"
+        assert hass.states.get("binary_sensor.aaa1_battery_present").state == STATE_OFF
+
+
 def _advance_one_poll(hass: HomeAssistant) -> None:
     """Fire the coordinator's next scheduled refresh (it is a loop.call_at handle)."""
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=UPDATE_INTERVAL_SECONDS + 1))
