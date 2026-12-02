@@ -18,7 +18,7 @@ HOST = "192.168.1.50"
 def bay(slot, chem=0x01, soc=100, hours=0, mins=0, mv=1400, ca=0, byte12=25) -> bytes:
     """One 17-byte DP110 record."""
     return (bytes([slot, chem, soc, hours, mins, 0, 0, 0]) + mv.to_bytes(2, "big")
-            + ca.to_bytes(2, "big") + bytes([byte12, 0, 0, 0, 0]))
+            + ca.to_bytes(2, "little") + bytes([byte12, 0, 0, 0, 0]))
 
 
 def telemetry(**overrides) -> str:
@@ -42,6 +42,9 @@ class FakeTuyaDevice:
 
     dps: dict = {}
     fail: Exception | dict | None = None
+    # Datapoints the station leaves out of a status reply and only sends on UPDATEDPS.
+    withheld: tuple = ()
+    pending_push: dict | None = None
     instances: list = []
     writes: list = []
     polls: int = 0
@@ -57,7 +60,10 @@ class FakeTuyaDevice:
     def set_socketTimeout(self, v): pass
     def set_socketRetryLimit(self, v): pass
     def close(self): self.closed = True
-    def heartbeat(self, nowait=False): FakeTuyaDevice.heartbeats += 1
+    def heartbeat(self, nowait=False):
+        FakeTuyaDevice.heartbeats += 1
+        push, FakeTuyaDevice.pending_push = FakeTuyaDevice.pending_push, None
+        return {"dps": push} if push else None
 
     def status(self):
         FakeTuyaDevice.polls += 1
@@ -65,7 +71,13 @@ class FakeTuyaDevice:
             raise FakeTuyaDevice.fail
         if isinstance(FakeTuyaDevice.fail, dict):
             return FakeTuyaDevice.fail
-        return {"dps": dict(FakeTuyaDevice.dps)}
+        return {"dps": {k: v for k, v in FakeTuyaDevice.dps.items()
+                        if k not in FakeTuyaDevice.withheld}}
+
+    def updatedps(self, index=None, nowait=False):
+        # Like the real station: the answer comes as a push, read by a later heartbeat.
+        FakeTuyaDevice.pending_push = {str(i): FakeTuyaDevice.dps[str(i)] for i in index or ()
+                                       if str(i) in FakeTuyaDevice.dps}
 
     def set_value(self, dp, value, nowait=False):
         FakeTuyaDevice.writes.append((dp, value))
@@ -84,6 +96,8 @@ def fake_station(monkeypatch):
     """Route tinytuya.Device to the fake and reset its script between tests."""
     FakeTuyaDevice.dps = station_dps()
     FakeTuyaDevice.fail = None
+    FakeTuyaDevice.withheld = ()
+    FakeTuyaDevice.pending_push = None
     FakeTuyaDevice.instances = []
     FakeTuyaDevice.writes = []
     FakeTuyaDevice.polls = 0

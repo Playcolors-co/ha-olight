@@ -147,11 +147,19 @@ the record's position. Layout agrees with the upstream tuya-local config.
 
 ```
 offset  0     1      2     3   4    5-7   8-9      10-11      12    13-16
-field   slot  chem   SoC%  h   min  ?     mV (BE)  mA÷10 (BE) ?     ?
+field   slot  chem   SoC%  h   min  ?     mV (BE)  mA÷10 (LE) ?     ?
               00 detecting
               01 Ni-MH
               02 Li-ion
 ```
+
+The current is little-endian even though the voltage is big-endian: an Ostation 2 Pro charging an
+AAA Ni-MH cell sends `20 00` there, which is 320 mA.
+
+Some firmware never includes DP110 in a status query and only sends it as a push when a bay
+changes. The integration nudges the station with an UPDATEDPS request until it has a first value,
+then keeps the latest one it has seen on the connection, so bays can take up to a minute to appear
+after Home Assistant starts.
 
 > The DP110 dump published in [tuya-local issue #6069](https://github.com/make-all/tuya-local/issues/6069)
 > is 65 bytes rather than 68 — zero bytes were lost in transcription, and only its first record is

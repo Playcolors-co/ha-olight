@@ -29,7 +29,7 @@ PUBLISHED_DUMP = (
 def record(slot, chem=0x01, soc=100, hours=0, mins=0, mv=1400, ca=0, byte12=25):
     """Build one 17-byte bay record."""
     return bytes([slot, chem, soc, hours, mins, 0, 0, 0]) \
-        + mv.to_bytes(2, "big") + ca.to_bytes(2, "big") + bytes([byte12, 0, 0, 0, 0])
+        + mv.to_bytes(2, "big") + ca.to_bytes(2, "little") + bytes([byte12, 0, 0, 0, 0])
 
 
 def payload(*records):
@@ -161,3 +161,12 @@ def test_pause_window_rejects_junk(value):
 def test_pause_window_round_trips():
     start, end = time(23, 59), time(5, 1)
     assert decode_pause_window(encode_pause_window(start, end)) == (start, end)
+
+
+def test_current_is_little_endian_on_a_real_charging_bay():
+    """AAA1 record captured from an Ostation 2 Pro charging a Ni-MH cell. The current bytes are
+    20 00: 320 mA little-endian. Read big-endian they gave 81.9 A, and the bay was dropped."""
+    rec = bytes.fromhex("01 01 44 00 0d 00 00 00 05 7e 20 00 03 00 00 00 00")
+    slot = decode_slots(payload(rec))[1]
+    assert (slot.chemistry, slot.soc, slot.minutes) == ("nimh", 68, 13)
+    assert (slot.voltage, slot.current, slot.charging) == (1406, 320, True)
