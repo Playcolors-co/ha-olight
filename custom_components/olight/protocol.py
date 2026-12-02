@@ -66,13 +66,14 @@ class SlotState:
 
     @property
     def occupied(self) -> bool:
-        """A bay with no cell reads 0 mV.
+        """A bay with no cell reads 0 mV and draws no current.
 
         The station keeps reporting a 'ghost' voltage for a short while after a cell is pulled, so
         voltage dropping to exactly zero is the only reliable empty signal — not the SoC, which
-        stays at its last value.
+        stays at its last value. But a bay can also read 0 mV while it charges (seen on an
+        Ostation 2 Pro, in the first minutes of a charge), so a current means a cell is there.
         """
-        return bool(self.voltage)
+        return bool(self.voltage) or self.charging
 
     @property
     def charging(self) -> bool:
@@ -165,14 +166,15 @@ def decode_slots(value) -> dict[int, SlotState]:
         if not _sane(voltage, current):
             _LOGGER.debug("dropping implausible DP110 record for slot %s: %s", slot, rec.hex())
             continue
-        empty = voltage == 0
+        empty = voltage == 0 and current == 0
         slots[slot] = SlotState(
             slot=slot,
             chemistry=CHEMISTRY.get(rec[_OFF_CHEM], "unknown"),
             # Don't report 0% for an empty bay: that reads as a dead cell rather than no cell.
             soc=None if empty else rec[_OFF_SOC],
             minutes=rec[_OFF_HOURS] * 60 + rec[_OFF_MINS],
-            voltage=None if empty else voltage,
+            # 0 mV on a bay that is charging is a missing reading, not a measurement.
+            voltage=voltage or None,
             current=current,
             byte12=None if empty else rec[_OFF_BYTE12],
             raw=rec.hex(),
